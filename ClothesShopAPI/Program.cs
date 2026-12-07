@@ -56,15 +56,6 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// ===== ВРЕМЕННЫЙ МЕТОД: выполнить ОДИН раз для хеширования тестовых паролей, затем удалить =====
-app.MapGet("/hash", (ClothesShopDBContext context) =>
-{
-    foreach (var user in context.Users.ToList())
-        user.PasswordHash = hasher.HashPassword(user, user.PasswordHash);
-    context.SaveChanges();
-    return Results.Ok("Пароли захешированы");
-}).AllowAnonymous();
-
 // 1. Авторизация пользователя
 app.MapPost("/api/auth/login", async (ClothesShopDBContext context, AuthRequest request) =>
 {
