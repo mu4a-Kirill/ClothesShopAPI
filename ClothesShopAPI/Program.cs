@@ -10,16 +10,13 @@ using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Защита от циклических ссылок в JSON (User -> Orders -> User -> ...)
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
 });
 
-// Подключение БД (строка подключения задана внутри ClothesShopDBContext)
 builder.Services.AddDbContext<ClothesShopDBContext>();
 
-// Параметры проверки JWT
 var validation = new TokenValidationParameters
 {
     ValidateIssuer = true,
@@ -48,7 +45,6 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
-// Хешер паролей
 var hasher = new PasswordHasher<User>();
 
 var app = builder.Build();
@@ -56,7 +52,6 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// 1. Авторизация пользователя
 app.MapPost("/api/auth/login", async (ClothesShopDBContext context, AuthRequest request) =>
 {
     User? user = await context.Users
@@ -64,7 +59,7 @@ app.MapPost("/api/auth/login", async (ClothesShopDBContext context, AuthRequest 
         .FirstOrDefaultAsync(u => u.Login == request.Login);
 
     if (user == null || string.IsNullOrWhiteSpace(request.Password))
-        return Results.Challenge(); // 401
+        return Results.Challenge(); 
 
     var result = hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
     if (result == PasswordVerificationResult.Failed)
@@ -77,7 +72,6 @@ app.MapPost("/api/auth/login", async (ClothesShopDBContext context, AuthRequest 
     });
 }).AllowAnonymous();
 
-// 2. Регистрация нового пользователя (всегда с ролью user)
 app.MapPost("/api/register", async (ClothesShopDBContext context, RegisterRequest request) =>
 {
     if (await context.Users.AnyAsync(u => u.Login == request.Login))
@@ -98,7 +92,6 @@ app.MapPost("/api/register", async (ClothesShopDBContext context, RegisterReques
     return Results.Created($"/api/users/{user.Id}", new { user.Id, user.Login });
 }).AllowAnonymous();
 
-// 3. Список всей одежды + поиск по части названия (?text=...)
 app.MapGet("/api/clothes", async (ClothesShopDBContext context, string? text) =>
 {
     var query = context.Clothes.AsNoTracking()
@@ -122,7 +115,6 @@ app.MapGet("/api/clothes", async (ClothesShopDBContext context, string? text) =>
     return Results.Ok(clothes);
 });
 
-// 4. Создание заказа (только для авторизованных)
 app.MapPost("/api/orders", async (ClaimsPrincipal user, ClothesShopDBContext context,
     List<NewOrderItem> items) =>
 {
@@ -137,7 +129,7 @@ app.MapPost("/api/orders", async (ClaimsPrincipal user, ClothesShopDBContext con
     var order = new Order
     {
         CreatedAt = DateTime.UtcNow,
-        Status = 1, // "оформлен"
+        Status = 1, 
         UserId = userId
     };
     context.Orders.Add(order);
@@ -155,7 +147,6 @@ app.MapPost("/api/orders", async (ClaimsPrincipal user, ClothesShopDBContext con
         if (tovar.AmountAvailiable < item.Quantity)
             return Results.BadRequest(new { Message = $"Недостаточно товара {item.TovarId} на складе" });
 
-        // списываем остаток и увеличиваем счётчик покупок
         tovar.AmountAvailiable -= item.Quantity;
         tovar.ClothesNavigation.PurchaseAmount += item.Quantity;
 
@@ -171,7 +162,6 @@ app.MapPost("/api/orders", async (ClaimsPrincipal user, ClothesShopDBContext con
     return Results.Ok(new { Message = "Заказ успешно создан", OrderId = order.Id });
 }).RequireAuthorization();
 
-// 5. Список заказов с определённым статусом (только для авторизованных)
 app.MapGet("/api/orders/status/{status:int}", async (ClaimsPrincipal user,
     ClothesShopDBContext context, int status) =>
 {
@@ -186,7 +176,6 @@ app.MapGet("/api/orders/status/{status:int}", async (ClaimsPrincipal user,
         .Include(o => o.TovarOrders).ThenInclude(to => to.Tovar).ThenInclude(t => t.SizeNavigation)
         .Where(o => o.Status == status);
 
-    // менеджер видит все заказы, обычный пользователь — только свои
     if (!user.IsInRole("manager"))
         query = query.Where(o => o.UserId == userId);
 
@@ -202,16 +191,14 @@ app.MapGet("/api/orders/status/{status:int}", async (ClaimsPrincipal user,
     }));
 }).RequireAuthorization();
 
-// 6. Список заказов определённого покупателя (только для авторизованных)
 app.MapGet("/api/orders/customer/{customerId:int}", async (ClaimsPrincipal user,
     ClothesShopDBContext context, int customerId) =>
 {
     if (!int.TryParse(user.FindFirst("sub")?.Value, out int currentUserId))
         return Results.Unauthorized();
 
-    // обычный пользователь может смотреть только свои заказы
     if (!user.IsInRole("manager") && currentUserId != customerId)
-        return Results.Forbid(); // 403
+        return Results.Forbid(); 
 
     var orders = await context.Orders.AsNoTracking()
         .Include(o => o.StatusNavigation)
@@ -230,7 +217,6 @@ app.MapGet("/api/orders/customer/{customerId:int}", async (ClaimsPrincipal user,
     }));
 }).RequireAuthorization();
 
-// 7. Изменить статус заказа (только менеджер)
 app.MapPatch("/api/orders/{id}", async (ClothesShopDBContext context, int id, IntRequest request) =>
 {
     var order = await context.Orders.FirstOrDefaultAsync(o => o.Id == id);
@@ -244,7 +230,6 @@ app.MapPatch("/api/orders/{id}", async (ClothesShopDBContext context, int id, In
     return Results.Ok();
 }).RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole("manager"));
 
-// 8. Изменить количество товара определённого размера (только менеджер)
 app.MapPatch("/api/tovars/{id}/amount", async (ClothesShopDBContext context, int id, IntRequest request) =>
 {
     if (request.num < 0)
@@ -259,7 +244,6 @@ app.MapPatch("/api/tovars/{id}/amount", async (ClothesShopDBContext context, int
     return Results.Ok();
 }).RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole("manager"));
 
-// 9. Убрать товар из продажи (только менеджер)
 app.MapPatch("/api/clothes/{id}/remove", async (ClothesShopDBContext context, int id) =>
 {
     var clothe = await context.Clothes.FirstOrDefaultAsync(c => c.Id == id);
@@ -271,7 +255,6 @@ app.MapPatch("/api/clothes/{id}/remove", async (ClothesShopDBContext context, in
     return Results.Ok();
 }).RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole("manager"));
 
-// 10. Вернуть товар в продажу (только менеджер)
 app.MapPatch("/api/clothes/{id}/restore", async (ClothesShopDBContext context, int id) =>
 {
     var clothe = await context.Clothes.FirstOrDefaultAsync(c => c.Id == id);
@@ -285,7 +268,6 @@ app.MapPatch("/api/clothes/{id}/restore", async (ClothesShopDBContext context, i
 
 app.Run();
 
-// Функция создания JWT-токена
 string CreateToken(User user)
 {
     var claims = new[]
@@ -307,7 +289,6 @@ string CreateToken(User user)
     return new JwtSecurityTokenHandler().WriteToken(token);
 }
 
-// DTO (модели запросов и ответов)
 public record AuthRequest(string Login, string Password);
 public record RegisterRequest(string Adress, string Login, string Password, string Phone);
 public record NewOrderItem(int TovarId, int Quantity);
